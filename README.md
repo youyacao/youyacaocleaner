@@ -1,3 +1,5 @@
+# 优雅草科技卓伊凡PC电脑清理器-优雅草清理器2026年9月14日发布
+
 # 优雅草清理器
 
 > 小巧、独立、开源的 Windows PC 电脑清理工具  
@@ -10,6 +12,24 @@
 - 开源仓库：[https://gitcode.com/youyacao/youyacaocleaner](https://gitcode.com/youyacao/youyacaocleaner)
 
 ---
+
+
+## 产品EXE包下载地址
+
+https://youyacao.lanzouq.com/ivVks48fwfyj
+
+## 截图
+
+![](https://qiniudoccun.youyacao.com//youyacaodoc_19b7bf8b0063dbd2122a28873745b002.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_1232941d098d922096804ecf1e375610.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_de1b1e53201a89956e43688f3b1bdb27.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_59b1782c8d10b7f1b60b51876305f4b4.png)
+
+![](https://qiniudoccun.youyacao.com//youyacaodoc_1c6099e70231cb85b1da3ef11342ca4e.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_b27a71da4cf47b7f2f7d923152ad8be8.png)
+![](https://qiniudoccun.youyacao.com//youyacaodoc_16e5d9cc85345838c0b588a359219d10.png)
+
+
 
 ## 产品介绍
 
