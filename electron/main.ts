@@ -3,8 +3,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { scanBrowsers, cleanBrowserProfiles } from './cleaners/browser'
 import { scanSoftware, uninstallSoftware } from './cleaners/software'
-import { scanLargeFiles, deleteLargeFiles } from './cleaners/largeFiles'
+import { scanLargeFiles, deleteLargeFiles, type ScanLogEvent } from './cleaners/largeFiles'
 import type { BrowserProfile, SoftwareItem } from './cleaners/types'
+
+type ScanController = {
+  paused: boolean
+  stopped: boolean
+}
+
+let activeScan: ScanController | null = null
 
 function resolveAppIcon(): string {
   const candidates = [
@@ -47,6 +54,10 @@ function createWindow() {
   }
 }
 
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 app.whenReady().then(() => {
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.youyacao.cleaner')
@@ -60,7 +71,69 @@ app.whenReady().then(() => {
   )
   ipcMain.handle('software:scan', (_event, idleDays: number) => scanSoftware(idleDays))
   ipcMain.handle('software:uninstall', (_event, item: SoftwareItem) => uninstallSoftware(item))
-  ipcMain.handle('files:scan', (_event, minBytes: number) => scanLargeFiles(minBytes))
+
+  ipcMain.handle('files:scan', async (event, minBytes: number) => {
+    if (activeScan) {
+      throw new Error('已有扫描任务在进行中')
+    }
+    activeScan = { paused: false, stopped: false }
+    let pauseNotified = false
+    const sendLog = (payload: ScanLogEvent) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('files:scan-log', payload)
+      }
+    }
+
+    try {
+      return await scanLargeFiles(minBytes, {
+        onLog: sendLog,
+        shouldContinue: async () => {
+          while (activeScan?.paused && !activeScan.stopped) {
+            if (!pauseNotified) {
+              pauseNotified = true
+              sendLog({
+                level: 'paused',
+                message: '扫描已暂停 · 点击继续恢复',
+                found: 0,
+              })
+            }
+            await sleep(160)
+          }
+          if (pauseNotified && activeScan && !activeScan.stopped) {
+            pauseNotified = false
+            sendLog({
+              level: 'info',
+              message: '继续扫描…',
+              found: 0,
+            })
+          }
+          return Boolean(activeScan && !activeScan.stopped)
+        },
+      })
+    } finally {
+      activeScan = null
+    }
+  })
+
+  ipcMain.handle('files:scan-pause', () => {
+    if (!activeScan || activeScan.stopped) return { ok: false }
+    activeScan.paused = true
+    return { ok: true }
+  })
+
+  ipcMain.handle('files:scan-resume', () => {
+    if (!activeScan || activeScan.stopped) return { ok: false }
+    activeScan.paused = false
+    return { ok: true }
+  })
+
+  ipcMain.handle('files:scan-stop', () => {
+    if (!activeScan) return { ok: false }
+    activeScan.stopped = true
+    activeScan.paused = false
+    return { ok: true }
+  })
+
   ipcMain.handle('files:delete', (_event, paths: string[]) => deleteLargeFiles(paths))
   ipcMain.handle('shell:show', (_event, target: string) => shell.showItemInFolder(target))
   ipcMain.handle('shell:open', (_event, url: string) => {

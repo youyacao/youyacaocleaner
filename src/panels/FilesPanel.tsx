@@ -1,22 +1,62 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatBytes, type LargeFileItem } from '../lib'
 
 const GB = 1024 ** 3
+
+interface LogLine {
+  id: number
+  level: string
+  message: string
+  time: string
+}
 
 export default function FilesPanel() {
   const [items, setItems] = useState<LargeFileItem[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [thresholdGb, setThresholdGb] = useState(5)
-  const [busy, setBusy] = useState(false)
+  const [scanning, setScanning] = useState(false)
+  const [paused, setPaused] = useState(false)
+  const [busyDelete, setBusyDelete] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState(false)
+  const [logs, setLogs] = useState<LogLine[]>([])
+  const [foundDuringScan, setFoundDuringScan] = useState(0)
+  const logBoxRef = useRef<HTMLDivElement>(null)
+  const logIdRef = useRef(0)
 
   const picked = useMemo(() => items.filter((i) => selected.has(i.path)), [items, selected])
   const size = picked.reduce((n, i) => n + i.sizeBytes, 0)
+  const busy = scanning || busyDelete
+
+  useEffect(() => {
+    return window.cleaner.onLargeFileScanLog((event) => {
+      const line: LogLine = {
+        id: ++logIdRef.current,
+        level: event.level,
+        message: event.message,
+        time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+      }
+      setLogs((prev) => [...prev.slice(-400), line])
+      if (typeof event.found === 'number' && event.found > 0) {
+        setFoundDuringScan(event.found)
+      }
+      if (event.level === 'paused') setPaused(true)
+      if (event.level === 'info' && event.message.includes('继续扫描')) setPaused(false)
+    })
+  }, [])
+
+  useEffect(() => {
+    const box = logBoxRef.current
+    if (box) box.scrollTop = box.scrollHeight
+  }, [logs])
 
   async function scan() {
-    setBusy(true)
+    if (scanning) return
+    setScanning(true)
+    setPaused(false)
     setError(false)
+    setLogs([])
+    setFoundDuringScan(0)
     setMessage(`正在扫描大于 ${thresholdGb} GB 的文件…`)
     try {
       const minBytes = Math.max(0.1, thresholdGb) * GB
@@ -28,20 +68,37 @@ export default function FilesPanel() {
       setError(true)
       setMessage(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      setScanning(false)
+      setPaused(false)
     }
   }
 
+  async function pauseOrResume() {
+    if (!scanning) return
+    if (paused) {
+      await window.cleaner.resumeLargeFileScan()
+      setPaused(false)
+    } else {
+      await window.cleaner.pauseLargeFileScan()
+      setPaused(true)
+    }
+  }
+
+  async function stopScan() {
+    if (!scanning) return
+    await window.cleaner.stopLargeFileScan()
+    setPaused(false)
+  }
+
   async function remove() {
-    if (!picked.length) return
-    setBusy(true)
+    if (!picked.length || scanning) return
+    setBusyDelete(true)
     setError(false)
     setMessage('正在删除选中的大文件…')
     try {
       const result = await window.cleaner.deleteLargeFiles(picked.map((p) => p.path))
-      const minBytes = Math.max(0.1, thresholdGb) * GB
-      const refreshed = await window.cleaner.scanLargeFiles(minBytes)
-      setItems(refreshed)
+      const removed = new Set(picked.map((p) => p.path))
+      setItems((prev) => prev.filter((item) => !removed.has(item.path)))
       setSelected(new Set())
       setMessage(
         `已删除 ${formatBytes(result.deletedBytes)}${result.errors.length ? `，${result.errors.length} 个文件失败` : ''}。`,
@@ -50,7 +107,7 @@ export default function FilesPanel() {
       setError(true)
       setMessage(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      setBusyDelete(false)
     }
   }
 
@@ -73,17 +130,42 @@ export default function FilesPanel() {
             min={0.5}
             step={0.5}
             value={thresholdGb}
+            disabled={scanning}
             onChange={(e) => setThresholdGb(Number(e.target.value) || 5)}
           />
           GB
         </label>
-        <div>
+        <div className="scan-actions">
           <button className="btn ghost" disabled={busy} onClick={scan}>
             扫描
-          </button>{' '}
+          </button>
+          <button className="btn ghost" disabled={!scanning} onClick={pauseOrResume}>
+            {paused ? '继续' : '暂停'}
+          </button>
+          <button className="btn danger" disabled={!scanning} onClick={stopScan}>
+            停止
+          </button>
           <button className="btn danger" disabled={busy || picked.length === 0} onClick={remove}>
             删除选中文件
           </button>
+        </div>
+      </div>
+
+      <div className="scan-log-panel">
+        <div className="scan-log-head">
+          <span>SCAN LOG</span>
+          <span>
+            {scanning ? (paused ? 'PAUSED' : 'RUNNING') : 'IDLE'} · FOUND {foundDuringScan || items.length}
+          </span>
+        </div>
+        <div className="scan-log" ref={logBoxRef}>
+          {logs.length === 0 && <div className="scan-log-empty">等待扫描… 日志将以终端风格实时输出</div>}
+          {logs.map((line) => (
+            <div key={line.id} className={`scan-log-line level-${line.level}`}>
+              <span className="scan-log-time">[{line.time}]</span>
+              <span className="scan-log-msg">{line.message}</span>
+            </div>
+          ))}
         </div>
       </div>
 

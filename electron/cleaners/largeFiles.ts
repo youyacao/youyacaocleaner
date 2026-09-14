@@ -17,6 +17,22 @@ const SKIP_DIR_NAMES = new Set([
   'ProgramData',
 ])
 
+export type ScanLogLevel = 'info' | 'found' | 'warn' | 'done' | 'paused' | 'stopped'
+
+export interface ScanLogEvent {
+  level: ScanLogLevel
+  message: string
+  found: number
+  path?: string
+}
+
+export interface ScanOptions {
+  extraRoots?: string[]
+  quiet?: boolean
+  onLog?: (event: ScanLogEvent) => void
+  shouldContinue?: () => Promise<boolean>
+}
+
 function defaultRoots(): string[] {
   const home = os.homedir()
   return [
@@ -31,49 +47,134 @@ function defaultRoots(): string[] {
   ]
 }
 
-export async function scanLargeFiles(minBytes: number, extraRoots: string[] = []): Promise<LargeFileItem[]> {
-  const roots = [...defaultRoots(), ...extraRoots]
-  const found: LargeFileItem[] = []
-
-  for (const root of roots) {
-    if (!(await pathExists(root))) continue
-    await walk(root, minBytes, found, 0)
-  }
-
-  return found.sort((a, b) => b.sizeBytes - a.sizeBytes).slice(0, 400)
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-async function walk(dir: string, minBytes: number, found: LargeFileItem[], depth: number): Promise<void> {
-  if (depth > 12) return
+export async function scanLargeFiles(minBytes: number, options: ScanOptions = {}): Promise<LargeFileItem[]> {
+  const roots = [...defaultRoots(), ...(options.extraRoots || [])]
+  const found: LargeFileItem[] = []
+  const quiet = Boolean(options.quiet)
+  let dirCount = 0
+  let lastDirLogAt = 0
+
+  const log = (level: ScanLogLevel, message: string, filePath?: string) => {
+    if (quiet && level !== 'done' && level !== 'stopped') return
+    options.onLog?.({
+      level,
+      message,
+      found: found.length,
+      path: filePath,
+    })
+  }
+
+  const checkpoint = async () => {
+    if (!options.shouldContinue) return true
+    return options.shouldContinue()
+  }
+
+  log('info', `启动大文件扫描 · 阈值 ${formatThreshold(minBytes)}`)
+
+  for (const root of roots) {
+    if (!(await checkpoint())) {
+      log('stopped', '扫描已停止')
+      return sortAndLimit(found)
+    }
+
+    if (!(await pathExists(root))) {
+      log('warn', `跳过不存在的路径: ${root}`)
+      continue
+    }
+
+    log('info', `进入扫描根目录: ${root}`, root)
+    const stopped = await walk(root, minBytes, found, 0, {
+      checkpoint,
+      onDir: async (dir) => {
+        dirCount += 1
+        const now = Date.now()
+        if (now - lastDirLogAt > 160 || dirCount % 25 === 0) {
+          lastDirLogAt = now
+          log('info', `扫描中 · ${dir}`, dir)
+          // yield to UI / pause loop
+          await sleep(0)
+        }
+      },
+      onFound: (item) => {
+        log('found', `命中大文件 ${formatThreshold(item.sizeBytes)} · ${item.path}`, item.path)
+      },
+    })
+
+    if (stopped) {
+      log('stopped', `扫描已停止 · 已发现 ${found.length} 个文件`)
+      return sortAndLimit(found)
+    }
+  }
+
+  const result = sortAndLimit(found)
+  log('done', `扫描完成 · 共发现 ${result.length} 个大文件`)
+  return result
+}
+
+async function walk(
+  dir: string,
+  minBytes: number,
+  found: LargeFileItem[],
+  depth: number,
+  hooks: {
+    checkpoint: () => Promise<boolean>
+    onDir: (dir: string) => Promise<void>
+    onFound: (item: LargeFileItem) => void
+  },
+): Promise<boolean> {
+  if (depth > 12) return false
+  if (!(await hooks.checkpoint())) return true
+
+  await hooks.onDir(dir)
+
   let entries
   try {
     entries = await fs.readdir(dir, { withFileTypes: true })
   } catch {
-    return
+    return false
   }
 
   for (const entry of entries) {
+    if (!(await hooks.checkpoint())) return true
     if (SKIP_DIR_NAMES.has(entry.name)) continue
     const full = path.join(dir, entry.name)
     try {
       if (entry.isSymbolicLink()) continue
       if (entry.isDirectory()) {
-        await walk(full, minBytes, found, depth + 1)
+        const stopped = await walk(full, minBytes, found, depth + 1, hooks)
+        if (stopped) return true
         continue
       }
       if (!entry.isFile()) continue
       const stat = await fs.stat(full)
       if (stat.size >= minBytes) {
-        found.push({
+        const item: LargeFileItem = {
           path: full,
           sizeBytes: stat.size,
           mtime: new Date(stat.mtimeMs).toISOString(),
-        })
+        }
+        found.push(item)
+        hooks.onFound(item)
       }
     } catch {
       /* skip locked files */
     }
   }
+  return false
+}
+
+function sortAndLimit(found: LargeFileItem[]): LargeFileItem[] {
+  return found.sort((a, b) => b.sizeBytes - a.sizeBytes).slice(0, 400)
+}
+
+function formatThreshold(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(bytes >= 10 * 1024 ** 3 ? 0 : 1)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(0)} MB`
+  return `${bytes} B`
 }
 
 export async function deleteLargeFiles(paths: string[]): Promise<{ deletedBytes: number; errors: string[] }> {

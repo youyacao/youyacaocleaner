@@ -43,6 +43,7 @@ Windows PC 客户端清理工具，由 **成都市一颗优雅草科技有限公
 
 - 默认扫描阈值：**5 GB**（可在界面中自行调整）
 - 默认扫描目录：桌面、文档、下载、视频、图片、音乐，以及存在的 `D:\` / `E:\`
+- 扫描过程提供**黑底绿字终端日志**，并支持 **暂停 / 继续 / 停止**
 - 支持「打开位置」定位文件后再决定是否删除
 
 ---
@@ -329,3 +330,58 @@ node -e "import('png-to-ico').then(async m=>{const fs=await import('fs'); const 
 MIT
 
 Copyright © 成都市一颗优雅草科技有限公司
+
+---
+
+## 技术原理
+
+本软件采用 **Electron 多进程架构**：界面跑在渲染进程（Chromium），真正的磁盘扫描与删除跑在主进程（Node.js），两者通过 **IPC（进程间通信）** 协作，避免在页面里直接操作文件系统。
+
+### 整体链路
+
+```text
+React 界面 (src/)
+    │  preload 暴露的 window.cleaner.*
+    ▼
+IPC Bridge (electron/preload.ts)
+    │  invoke / on
+    ▼
+Main Process (electron/main.ts)
+    │
+    ├── 浏览器清理  → cleaners/browser.ts
+    ├── 软件/扩展   → cleaners/software.ts
+    └── 大文件扫描  → cleaners/largeFiles.ts
+```
+
+### 浏览器缓存清理原理
+
+1. 定位各浏览器用户数据目录（如 `%LOCALAPPDATA%\Google\Chrome\User Data`）。  
+2. 枚举 `Default` / `Profile *` 配置，按目录名识别 Cache、Cookies、Login Data 等。  
+3. 计算目录体积后展示；清理时**默认只删除缓存路径**，Cookies / 登录相关路径在勾选「保留」时跳过。  
+4. 删除使用 `fs.rm({ recursive: true, force: true })`；文件被浏览器占用时会记入错误列表。
+
+### 无用软件 / 插件原理
+
+1. **已装软件**：通过 PowerShell 读取卸载注册表  
+   `HKLM/HKCU\...\Uninstall`，过滤无显示名、系统组件等。  
+2. **活跃度估算**：结合安装目录下 exe/dll 的访问/修改时间，估算「多少天未使用」。  
+3. **浏览器扩展**：遍历 Chrome / Edge 的 `Extensions` 目录，读取 `manifest.json` 取名称与版本。  
+4. 卸载时：扩展直接删目录；普通软件调用注册表中的 `UninstallString`（可能弹出系统卸载向导）。
+
+### 大文件扫描原理（含暂停 / 停止 / 日志）
+
+1. 从用户常用目录与 `D:\` / `E:\` 等根路径出发，做**深度受限的递归遍历**（跳过 `Windows`、`node_modules`、`$Recycle.Bin` 等）。  
+2. 对每个普通文件 `stat`，若 `size >= 阈值`（默认 5GB）则记入结果集，最终按体积排序并截断上限（400 条）。  
+3. **实时日志**：主进程扫描过程中通过 `webContents.send('files:scan-log')` 推送进度；渲染进程订阅后写入黑底绿字终端面板。  
+4. **暂停 / 停止**：主进程维护扫描控制器 `{ paused, stopped }`；遍历检查点会轮询该状态——暂停时挂起等待，停止时提前返回已发现结果。  
+5. 日志做了节流（目录路径不会每一条都刷屏），既保证「高级终端感」，又避免 UI 卡顿。
+
+### 安全边界
+
+- 渲染进程 **无 Node 集成**（`nodeIntegration: false` + `contextIsolation: true`）。  
+- 前端只能调用 preload 白名单 API，不能任意读写磁盘。  
+- 外链跳转经 `shell.openExternal`，且仅允许 `http/https`。
+
+### 打包原理
+
+开发期由 Vite 同时编译渲染进程与 Electron 入口；发布时 `electron-builder` 将 `dist/`、`dist-electron/` 与图标资源打成 Windows **NSIS 安装包**，并生成 `release/win-unpacked` 绿色目录版。
