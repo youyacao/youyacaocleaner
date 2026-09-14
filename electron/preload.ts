@@ -15,6 +15,7 @@ const api = {
   deleteLargeFiles: (paths: string[]): Promise<{ deletedBytes: number; errors: string[] }> =>
     ipcRenderer.invoke('files:delete', paths),
   showInFolder: (target: string): Promise<void> => ipcRenderer.invoke('shell:show', target),
+  openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:open', url),
 }
 
 contextBridge.exposeInMainWorld('cleaner', api)

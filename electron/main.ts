@@ -63,6 +63,10 @@ app.whenReady().then(() => {
   ipcMain.handle('files:scan', (_event, minBytes: number) => scanLargeFiles(minBytes))
   ipcMain.handle('files:delete', (_event, paths: string[]) => deleteLargeFiles(paths))
   ipcMain.handle('shell:show', (_event, target: string) => shell.showItemInFolder(target))
+  ipcMain.handle('shell:open', (_event, url: string) => {
+    if (/^https?:\/\//i.test(url)) return shell.openExternal(url)
+    return Promise.reject(new Error('仅允许打开 http/https 链接'))
+  })
 
   createWindow()
   app.on('activate', () => {

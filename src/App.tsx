@@ -20,7 +20,9 @@ export default function App() {
     <div className="app">
       <aside className="sidebar">
         <div className="brand-block">
-          <img className="company-logo" src={companyLogo} alt="一颗优雅草" />
+          <div className="company-logo-wrap">
+            <img className="company-logo" src={companyLogo} alt="一颗优雅草" />
+          </div>
           <div className="product-brand">
             <img className="app-mark" src={appIcon} alt="" />
             <div>
@@ -52,9 +54,23 @@ export default function App() {
           {tab === 'files' && <FilesPanel />}
         </main>
         <footer className="footer">
-          <span>都市一颗优雅草科技有限公司</span>
+          <a
+            href="https://www.youyacao.com"
+            onClick={(e) => {
+              e.preventDefault()
+              void window.cleaner.openExternal('https://www.youyacao.com')
+            }}
+          >
+            成都市一颗优雅草科技有限公司
+          </a>
           <span className="footer-sep">优雅草软件大全</span>
-          <a href="https://www.youyacao.cn" target="_blank" rel="noreferrer">
+          <a
+            href="https://www.youyacao.cn"
+            onClick={(e) => {
+              e.preventDefault()
+              void window.cleaner.openExternal('https://www.youyacao.cn')
+            }}
+          >
             www.youyacao.cn
           </a>
         </footer>

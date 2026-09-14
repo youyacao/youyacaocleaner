@@ -41,9 +41,17 @@ html, body, #root { margin: 0; height: 100%; background: var(--bg); color: var(-
   gap: 16px;
 }
 
-.company-logo {
+.company-logo-wrap {
   width: 100%;
   max-width: 236px;
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+}
+
+.company-logo {
+  width: 100%;
   height: auto;
   display: block;
   object-fit: contain;
