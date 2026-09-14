@@ -6,6 +6,10 @@ import type { TabId } from './lib'
 import companyLogo from './clogo.png'
 import appIcon from './logo.png'
 
+const APP_VERSION = 'v1.0.0'
+const RELEASE_NOTE = '2026年9月14日卓伊凡首发'
+const COPYRIGHT = '© 2026 卓伊凡 · 优雅草科技'
+
 const TABS: { id: TabId; label: string; desc: string }[] = [
   { id: 'browser', label: '浏览器缓存', desc: '清理 Chrome / Edge / Firefox / Brave 缓存，默认可保留 Cookies 与登录状态。' },
   { id: 'software', label: '无用插件与软件', desc: '扫描长时间未使用的已装软件和浏览器扩展。' },
@@ -26,10 +30,14 @@ export default function App() {
           <div className="product-brand">
             <img className="app-mark" src={appIcon} alt="" />
             <div>
-              <div className="brand">
-                优雅草<span>清理器</span>
+              <div className="brand-row">
+                <div className="brand">
+                  优雅草<span>清理器</span>
+                </div>
+                <span className="version-badge">{APP_VERSION}</span>
               </div>
               <div className="tagline">PC 客户端 · 安全清理</div>
+              <div className="release-note">{RELEASE_NOTE}</div>
             </div>
           </div>
         </div>
@@ -40,6 +48,7 @@ export default function App() {
             </button>
           ))}
         </nav>
+        <div className="sidebar-copy">{COPYRIGHT}</div>
       </aside>
       <div className="content">
         <main className="main">
@@ -47,11 +56,13 @@ export default function App() {
             <div>
               <h1>{current.label}</h1>
               <p>{current.desc}</p>
+              <div className="page-copy">{COPYRIGHT} · 开源共建</div>
             </div>
           </div>
           {tab === 'browser' && <BrowserPanel />}
           {tab === 'software' && <SoftwarePanel />}
           {tab === 'files' && <FilesPanel />}
+          <div className="page-copy-bar">{COPYRIGHT} · 优雅草清理器 {APP_VERSION}</div>
         </main>
         <footer className="footer">
           <a
@@ -73,6 +84,7 @@ export default function App() {
           >
             www.youyacao.cn
           </a>
+          <span className="footer-copy">{COPYRIGHT}</span>
         </footer>
       </div>
     </div>

@@ -77,9 +77,63 @@ html, body, #root { margin: 0; height: 100%; background: var(--bg); color: var(-
   letter-spacing: 0.02em;
 }
 .brand span { color: var(--accent); }
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.version-badge {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #06231f;
+  background: linear-gradient(180deg, #49e0d0, #2fb7ab);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
 .tagline { color: var(--muted); font-size: 12px; margin-top: 4px; }
 
-.nav { margin-top: 28px; display: flex; flex-direction: column; gap: 8px; }
+.release-note {
+  margin-top: 6px;
+  font-size: 11px;
+  color: #c9dcff;
+  line-height: 1.4;
+}
+
+.nav {
+  margin-top: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+
+.sidebar-copy {
+  margin-top: auto;
+  padding-top: 18px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+  border-top: 1px solid var(--line);
+}
+
+.page-copy {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.page-copy-bar {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
 
 .content {
   min-width: 0;
@@ -109,6 +163,11 @@ html, body, #root { margin: 0; height: 100%; background: var(--bg); color: var(-
 .footer a:hover { text-decoration: underline; }
 .footer-sep {
   opacity: 0.9;
+}
+
+.footer-copy {
+  margin-left: auto;
+  color: #aeb9d2;
 }
 .nav button {
   text-align: left;
