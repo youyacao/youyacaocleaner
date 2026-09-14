@@ -3,6 +3,8 @@ import BrowserPanel from './panels/BrowserPanel'
 import SoftwarePanel from './panels/SoftwarePanel'
 import FilesPanel from './panels/FilesPanel'
 import type { TabId } from './lib'
+import companyLogo from './clogo.png'
+import appIcon from './logo.png'
 
 const TABS: { id: TabId; label: string; desc: string }[] = [
   { id: 'browser', label: '浏览器缓存', desc: '清理 Chrome / Edge / Firefox / Brave 缓存，默认可保留 Cookies 与登录状态。' },
@@ -17,10 +19,18 @@ export default function App() {
   return (
     <div className="app">
       <aside className="sidebar">
-        <div className="brand">
-          优雅草<span>清理器</span>
+        <div className="brand-block">
+          <img className="company-logo" src={companyLogo} alt="一颗优雅草" />
+          <div className="product-brand">
+            <img className="app-mark" src={appIcon} alt="" />
+            <div>
+              <div className="brand">
+                优雅草<span>清理器</span>
+              </div>
+              <div className="tagline">PC 客户端 · 安全清理</div>
+            </div>
+          </div>
         </div>
-        <div className="tagline">PC 客户端 · 安全清理</div>
         <nav className="nav">
           {TABS.map((item) => (
             <button key={item.id} className={item.id === tab ? 'active' : ''} onClick={() => setTab(item.id)}>
@@ -29,17 +39,26 @@ export default function App() {
           ))}
         </nav>
       </aside>
-      <main className="main">
-        <div className="hero">
-          <div>
-            <h1>{current.label}</h1>
-            <p>{current.desc}</p>
+      <div className="content">
+        <main className="main">
+          <div className="hero">
+            <div>
+              <h1>{current.label}</h1>
+              <p>{current.desc}</p>
+            </div>
           </div>
-        </div>
-        {tab === 'browser' && <BrowserPanel />}
-        {tab === 'software' && <SoftwarePanel />}
-        {tab === 'files' && <FilesPanel />}
-      </main>
+          {tab === 'browser' && <BrowserPanel />}
+          {tab === 'software' && <SoftwarePanel />}
+          {tab === 'files' && <FilesPanel />}
+        </main>
+        <footer className="footer">
+          <span>都市一颗优雅草科技有限公司</span>
+          <span className="footer-sep">优雅草软件大全</span>
+          <a href="https://www.youyacao.cn" target="_blank" rel="noreferrer">
+            www.youyacao.cn
+          </a>
+        </footer>
+      </div>
     </div>
   )
 }

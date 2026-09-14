@@ -1,11 +1,24 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeImage, shell } from 'electron'
+import fs from 'node:fs'
 import path from 'node:path'
 import { scanBrowsers, cleanBrowserProfiles } from './cleaners/browser'
 import { scanSoftware, uninstallSoftware } from './cleaners/software'
 import { scanLargeFiles, deleteLargeFiles } from './cleaners/largeFiles'
 import type { BrowserProfile, SoftwareItem } from './cleaners/types'
 
+function resolveAppIcon(): string {
+  const candidates = [
+    path.join(__dirname, '../build/icon.ico'),
+    path.join(process.cwd(), 'build/icon.ico'),
+    path.join(__dirname, '../build/icon.png'),
+    path.join(process.cwd(), 'build/icon.png'),
+    path.join(process.cwd(), 'src/logo.png'),
+  ]
+  return candidates.find((file) => fs.existsSync(file)) || ''
+}
+
 function createWindow() {
+  const iconPath = resolveAppIcon()
   const win = new BrowserWindow({
     width: 1180,
     height: 760,
@@ -14,6 +27,7 @@ function createWindow() {
     title: '优雅草清理器',
     backgroundColor: '#0b1220',
     autoHideMenuBar: true,
+    icon: iconPath || undefined,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -21,6 +35,10 @@ function createWindow() {
       sandbox: false,
     },
   })
+
+  if (iconPath && process.platform === 'win32') {
+    win.setIcon(nativeImage.createFromPath(iconPath))
+  }
 
   if (process.env.VITE_DEV_SERVER_URL) {
     void win.loadURL(process.env.VITE_DEV_SERVER_URL)
@@ -30,6 +48,10 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.youyacao.cleaner')
+  }
+
   ipcMain.handle('browser:scan', () => scanBrowsers())
   ipcMain.handle(
     'browser:clean',
