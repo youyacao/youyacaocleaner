@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import AiAnalyzeButton from '../components/AiAnalyzeButton'
 import { formatBytes, type LargeFileItem } from '../lib'
 
 const GB = 1024 ** 3
@@ -195,16 +196,19 @@ export default function FilesPanel() {
             </div>
             <span className="badge">{formatBytes(item.sizeBytes)}</span>
             <span className="meta">{item.mtime.slice(0, 10)}</span>
-            <button
-              className="btn ghost"
-              type="button"
-              onClick={(e) => {
-                e.preventDefault()
-                void window.cleaner.showInFolder(item.path)
-              }}
-            >
-              打开位置
-            </button>
+            <div className="row-actions">
+              <AiAnalyzeButton path={item.path} sizeBytes={item.sizeBytes} mtime={item.mtime} category="large-file" />
+              <button
+                className="btn ghost"
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault()
+                  void window.cleaner.showInFolder(item.path)
+                }}
+              >
+                打开位置
+              </button>
+            </div>
           </label>
         ))}
       </div>

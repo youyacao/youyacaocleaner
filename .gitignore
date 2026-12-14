@@ -8,3 +8,10 @@ Thumbs.db
 .env
 .env.*
 *.local
+# 本地密钥/私密配置，禁止提交（DeepSeek Key 只存 userData）
+**/user-settings.json
+**/*secret*
+**/*apikey*
+**/*.key
+tmp-cdrive-check.js
+tmp-*.js

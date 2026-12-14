@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { BrowserProfile, LargeFileItem, SoftwareItem } from './cleaners/types'
 import type { ScanLogEvent } from './cleaners/largeFiles'
+import type { CDriveItem, CDriveScanLog } from './cleaners/cDrive'
+import type { AiAnalyzeResult, AiAnalyzeTarget } from './ai/deepseek'
+import type { DeepseekKeyInfo } from './settings/store'
 
 const api = {
   scanBrowsers: (): Promise<BrowserProfile[]> => ipcRenderer.invoke('browser:scan'),
@@ -12,6 +15,7 @@ const api = {
   scanSoftware: (idleDays: number): Promise<SoftwareItem[]> => ipcRenderer.invoke('software:scan', idleDays),
   uninstallSoftware: (item: SoftwareItem): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('software:uninstall', item),
+
   scanLargeFiles: (minBytes: number): Promise<LargeFileItem[]> => ipcRenderer.invoke('files:scan', minBytes),
   pauseLargeFileScan: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('files:scan-pause'),
   resumeLargeFileScan: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('files:scan-resume'),
@@ -23,6 +27,25 @@ const api = {
   },
   deleteLargeFiles: (paths: string[]): Promise<{ deletedBytes: number; errors: string[] }> =>
     ipcRenderer.invoke('files:delete', paths),
+
+  scanCDrive: (): Promise<CDriveItem[]> => ipcRenderer.invoke('cdrive:scan'),
+  pauseCDriveScan: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('cdrive:scan-pause'),
+  resumeCDriveScan: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('cdrive:scan-resume'),
+  stopCDriveScan: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('cdrive:scan-stop'),
+  onCDriveScanLog: (listener: (event: CDriveScanLog) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, payload: CDriveScanLog) => listener(payload)
+    ipcRenderer.on('cdrive:scan-log', handler)
+    return () => ipcRenderer.removeListener('cdrive:scan-log', handler)
+  },
+  cleanCDrive: (paths: string[]): Promise<{ deletedBytes: number; errors: string[] }> =>
+    ipcRenderer.invoke('cdrive:clean', paths),
+
+  getDeepseekKey: (): Promise<DeepseekKeyInfo> => ipcRenderer.invoke('settings:deepseek:get'),
+  saveDeepseekKey: (apiKey: string): Promise<DeepseekKeyInfo> => ipcRenderer.invoke('settings:deepseek:save', apiKey),
+  clearDeepseekKey: (): Promise<DeepseekKeyInfo> => ipcRenderer.invoke('settings:deepseek:clear'),
+  analyzeWithAi: (target: AiAnalyzeTarget): Promise<AiAnalyzeResult> => ipcRenderer.invoke('ai:analyze', target),
+  testDeepseek: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('ai:test'),
+
   showInFolder: (target: string): Promise<void> => ipcRenderer.invoke('shell:show', target),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:open', url),
 }

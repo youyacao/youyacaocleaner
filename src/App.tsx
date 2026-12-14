@@ -2,18 +2,30 @@ import { useMemo, useState } from 'react'
 import BrowserPanel from './panels/BrowserPanel'
 import SoftwarePanel from './panels/SoftwarePanel'
 import FilesPanel from './panels/FilesPanel'
+import CDrivePanel from './panels/CDrivePanel'
+import SettingsPanel from './panels/SettingsPanel'
 import type { TabId } from './lib'
 import companyLogo from './clogo.png'
 import appIcon from './logo.png'
 
-const APP_VERSION = 'v1.0.0'
-const RELEASE_NOTE = '2026年9月14日卓伊凡首发'
+const APP_VERSION = 'v1.0.1'
+const RELEASE_NOTE = '2026年9月14日卓伊凡首发 · 2026年12月14日升级 v1.0.1'
 const COPYRIGHT = '© 2026 卓伊凡 · 优雅草科技'
 
 const TABS: { id: TabId; label: string; desc: string }[] = [
   { id: 'browser', label: '浏览器缓存', desc: '清理 Chrome / Edge / Firefox / Brave 缓存，默认可保留 Cookies 与登录状态。' },
   { id: 'software', label: '无用插件与软件', desc: '扫描长时间未使用的已装软件和浏览器扩展。' },
-  { id: 'files', label: '大文件清理', desc: '查找超过阈值的大文件，默认 5GB，可自行调整。' },
+  { id: 'files', label: '大文件清理', desc: '查找超过阈值的大文件，默认 5GB，可自行调整；支持 DeepSeek AI 分析。' },
+  {
+    id: 'cdrive',
+    label: 'C 盘专清',
+    desc: '针对 C 盘巨型缓存、临时文件、更新缓存，以及软件卸载后残留目录的专业清理。',
+  },
+  {
+    id: 'settings',
+    label: '智能设置',
+    desc: '配置你自己的 DeepSeek API Key（本机加密脱敏存储，开源仓库不会提交密钥）。',
+  },
 ]
 
 export default function App() {
@@ -62,7 +74,11 @@ export default function App() {
           {tab === 'browser' && <BrowserPanel />}
           {tab === 'software' && <SoftwarePanel />}
           {tab === 'files' && <FilesPanel />}
-          <div className="page-copy-bar">{COPYRIGHT} · 优雅草清理器 {APP_VERSION}</div>
+          {tab === 'cdrive' && <CDrivePanel />}
+          {tab === 'settings' && <SettingsPanel />}
+          <div className="page-copy-bar">
+            {COPYRIGHT} · 优雅草清理器 {APP_VERSION}
+          </div>
         </main>
         <footer className="footer">
           <a
