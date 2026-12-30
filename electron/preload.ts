@@ -12,11 +12,18 @@ const api = {
     keepCookies: boolean
     keepLogin: boolean
   }): Promise<{ deletedBytes: number; errors: string[] }> => ipcRenderer.invoke('browser:clean', payload),
-  scanSoftware: (idleDays: number): Promise<SoftwareItem[]> => ipcRenderer.invoke('software:scan', idleDays),
+
+  scanAllSoftware: (): Promise<SoftwareItem[]> => ipcRenderer.invoke('software:scan-apps'),
+  scanAllExtensions: (): Promise<SoftwareItem[]> => ipcRenderer.invoke('software:scan-extensions'),
   uninstallSoftware: (item: SoftwareItem): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke('software:uninstall', item),
 
-  scanLargeFiles: (minBytes: number): Promise<LargeFileItem[]> => ipcRenderer.invoke('files:scan', minBytes),
+  scanLargeFiles: (
+    minBytes: number,
+    options?: { customRoots?: string[]; includeDefaultRoots?: boolean },
+  ): Promise<LargeFileItem[]> =>
+    ipcRenderer.invoke('files:scan', { minBytes, ...options }),
+  pickFolder: (): Promise<string | null> => ipcRenderer.invoke('dialog:pick-folder'),
   pauseLargeFileScan: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('files:scan-pause'),
   resumeLargeFileScan: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('files:scan-resume'),
   stopLargeFileScan: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('files:scan-stop'),
@@ -44,10 +51,29 @@ const api = {
   saveDeepseekKey: (apiKey: string): Promise<DeepseekKeyInfo> => ipcRenderer.invoke('settings:deepseek:save', apiKey),
   clearDeepseekKey: (): Promise<DeepseekKeyInfo> => ipcRenderer.invoke('settings:deepseek:clear'),
   analyzeWithAi: (target: AiAnalyzeTarget): Promise<AiAnalyzeResult> => ipcRenderer.invoke('ai:analyze', target),
+  analyzeOnlineWithAi: (target: AiAnalyzeTarget): Promise<AiAnalyzeResult> =>
+    ipcRenderer.invoke('ai:analyze-online', target),
   testDeepseek: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('ai:test'),
 
   showInFolder: (target: string): Promise<void> => ipcRenderer.invoke('shell:show', target),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('shell:open', url),
+
+  stopOps: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('ops:stop'),
+  forceStopOps: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('ops:force-stop'),
+  getOpsStatus: (): Promise<{ busy: boolean; paused: boolean; stopping: boolean }> => ipcRenderer.invoke('ops:status'),
+  onOpsStatus: (listener: (status: { busy: boolean; paused: boolean; stopping: boolean }) => void): (() => void) => {
+    const handler = (
+      _event: IpcRendererEvent,
+      payload: { busy: boolean; paused: boolean; stopping: boolean },
+    ) => listener(payload)
+    ipcRenderer.on('ops:status', handler)
+    return () => ipcRenderer.removeListener('ops:status', handler)
+  },
+  onOpsAborted: (listener: (payload: { forced: boolean }) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, payload: { forced: boolean }) => listener(payload)
+    ipcRenderer.on('ops:aborted', handler)
+    return () => ipcRenderer.removeListener('ops:aborted', handler)
+  },
 }
 
 contextBridge.exposeInMainWorld('cleaner', api)

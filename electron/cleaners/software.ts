@@ -3,10 +3,15 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { daysSince, dirSize, pathExists } from './fsutil'
+import { abortAwareSignal, throwIfStopped } from '../ops'
+import { cleanRegistryText, daysSince, dirSize, pathExists } from './fsutil'
 import type { SoftwareItem } from './types'
 
 const execFileAsync = promisify(execFile)
+
+function quotePs(value: string): string {
+  return `'${value.replace(/'/g, "''")}'`
+}
 
 interface UninstallRow {
   DisplayName?: string
@@ -38,6 +43,7 @@ async function lastUsedFromLocation(location: string): Promise<Date | null> {
       .filter((e) => e.isFile() && /\.(exe|dll)$/i.test(e.name))
       .slice(0, 12)
     for (const entry of candidates) {
+      throwIfStopped()
       const stat = await fs.stat(path.join(location, entry.name))
       const stamp = stat.atimeMs > 0 ? new Date(stat.atimeMs) : new Date(stat.mtimeMs)
       if (!latest || stamp > latest) latest = stamp
@@ -47,35 +53,53 @@ async function lastUsedFromLocation(location: string): Promise<Date | null> {
       latest = new Date(stat.mtimeMs)
     }
     return latest
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === 'OpsAbortError') throw error
     return null
   }
 }
 
 async function queryUninstallHive(hivePath: string): Promise<UninstallRow[]> {
+  const tmp = path.join(
+    os.tmpdir(),
+    `yyc-uninstall-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`,
+  )
   const script = `
     $ErrorActionPreference = 'SilentlyContinue'
-    Get-ItemProperty '${hivePath}\\*' |
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+    $OutputEncoding = [Console]::OutputEncoding
+    try { chcp 65001 | Out-Null } catch {}
+    $outFile = ${quotePs(tmp)}
+    $items = @(Get-ItemProperty '${hivePath.replace(/'/g, "''")}\\*' |
       Where-Object { $_.DisplayName -and -not $_.SystemComponent -and -not $_.ReleaseType } |
-      Select-Object DisplayName, DisplayVersion, Publisher, InstallDate, InstallLocation, UninstallString, QuietUninstallString, EstimatedSize, PSChildName |
-      ConvertTo-Json -Compress -Depth 3
+      Select-Object DisplayName, DisplayVersion, Publisher, InstallDate, InstallLocation, UninstallString, QuietUninstallString, EstimatedSize, PSChildName)
+    if ($items.Count -eq 0) {
+      [System.IO.File]::WriteAllText($outFile, '[]', (New-Object System.Text.UTF8Encoding $false))
+      return
+    }
+    $json = $items | ConvertTo-Json -Compress -Depth 3
+    [System.IO.File]::WriteAllText($outFile, [string]$json, (New-Object System.Text.UTF8Encoding $false))
   `
   try {
-    const { stdout } = await execFileAsync(
+    await execFileAsync(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', script],
-      { windowsHide: true, maxBuffer: 20 * 1024 * 1024 },
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+      { windowsHide: true, maxBuffer: 20 * 1024 * 1024, encoding: 'buffer', signal: abortAwareSignal() },
     )
-    const trimmed = stdout.trim()
+    const trimmed = (await fs.readFile(tmp, 'utf8')).replace(/^\uFEFF/, '').trim()
     if (!trimmed) return []
     const parsed = JSON.parse(trimmed) as UninstallRow | UninstallRow[]
     return Array.isArray(parsed) ? parsed : [parsed]
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'OpsAbortError' || error.name === 'AbortError')) throw error
     return []
+  } finally {
+    await fs.unlink(tmp).catch(() => undefined)
   }
 }
 
-export async function scanSoftware(idleDays = 90): Promise<SoftwareItem[]> {
+/** 列出全部已安装软件（不过滤闲置天数） */
+export async function scanAllSoftware(): Promise<SoftwareItem[]> {
   const hives = [
     'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
     'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
@@ -87,13 +111,16 @@ export async function scanSoftware(idleDays = 90): Promise<SoftwareItem[]> {
   const apps: SoftwareItem[] = []
 
   for (const row of rows) {
-    const name = (row.DisplayName || '').trim()
+    throwIfStopped()
+    const name = cleanRegistryText(row.DisplayName)
     if (!name) continue
-    const key = `${name}|${row.DisplayVersion || ''}|${row.Publisher || ''}`
+    const publisher = cleanRegistryText(row.Publisher)
+    const version = cleanRegistryText(row.DisplayVersion)
+    const key = `${name}|${version}|${publisher}`
     if (seen.has(key)) continue
     seen.add(key)
 
-    const location = (row.InstallLocation || '').replace(/^"+|"+$/g, '').trim()
+    const location = cleanRegistryText(row.InstallLocation).replace(/^"+|"+$/g, '').trim()
     const lastUsed = await lastUsedFromLocation(location)
     const installDate = parseInstallDate(row.InstallDate)
     const reference = lastUsed || installDate
@@ -104,8 +131,8 @@ export async function scanSoftware(idleDays = 90): Promise<SoftwareItem[]> {
     apps.push({
       id: `app:${row.PSChildName || name}`,
       name,
-      publisher: row.Publisher || '未知',
-      version: row.DisplayVersion || '-',
+      publisher: publisher || '未知',
+      version: version || '-',
       installDate: installDate ? installDate.toISOString().slice(0, 10) : '-',
       installLocation: location,
       uninstallString: row.UninstallString || row.QuietUninstallString || '',
@@ -116,7 +143,17 @@ export async function scanSoftware(idleDays = 90): Promise<SoftwareItem[]> {
     })
   }
 
-  const extensions = await scanBrowserExtensions()
+  return apps.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+}
+
+/** 列出全部浏览器扩展/插件 */
+export async function scanAllExtensions(): Promise<SoftwareItem[]> {
+  return (await scanBrowserExtensions()).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+}
+
+/** @deprecated 兼容旧接口：闲置筛选后的软件+扩展 */
+export async function scanSoftware(idleDays = 90): Promise<SoftwareItem[]> {
+  const [apps, extensions] = await Promise.all([scanAllSoftware(), scanAllExtensions()])
   return [...apps, ...extensions]
     .filter((item) => {
       if (item.daysIdle === null) return item.kind === 'extension'
@@ -130,6 +167,8 @@ async function scanBrowserExtensions(): Promise<SoftwareItem[]> {
   const targets = [
     { browser: 'Chrome', root: path.join(local, 'Google', 'Chrome', 'User Data') },
     { browser: 'Edge', root: path.join(local, 'Microsoft', 'Edge', 'User Data') },
+    { browser: 'Brave', root: path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data') },
+    { browser: '搜狗', root: path.join(local, 'Sogou', 'SogouExplorer', 'User Data') },
   ]
   const items: SoftwareItem[] = []
 
@@ -162,11 +201,12 @@ async function scanBrowserExtensions(): Promise<SoftwareItem[]> {
         } catch {
           /* ignore */
         }
+        throwIfStopped()
         const stat = await fs.stat(versionPath)
         const size = await dirSize(extPath)
         const lastUsed = new Date(stat.atimeMs || stat.mtimeMs)
         items.push({
-          id: `ext:${target.browser}:${ext.name}`,
+          id: `ext:${target.browser}:${profile.name}:${ext.name}`,
           name: `${name}（${target.browser} 扩展）`,
           publisher: target.browser,
           version,
@@ -188,9 +228,11 @@ async function scanBrowserExtensions(): Promise<SoftwareItem[]> {
 export async function uninstallSoftware(item: SoftwareItem): Promise<{ ok: boolean; error?: string }> {
   if (item.kind === 'extension') {
     try {
+      throwIfStopped()
       await fs.rm(item.installLocation, { recursive: true, force: true })
       return { ok: true }
     } catch (error) {
+      if (error instanceof Error && error.name === 'OpsAbortError') throw error
       return { ok: false, error: error instanceof Error ? error.message : String(error) }
     }
   }
@@ -201,12 +243,15 @@ export async function uninstallSoftware(item: SoftwareItem): Promise<{ ok: boole
 
   try {
     const command = item.uninstallString.replace(/^"+|"+$/g, '')
+    throwIfStopped()
     await execFileAsync('cmd.exe', ['/d', '/c', command], {
       windowsHide: true,
       timeout: 120_000,
+      signal: abortAwareSignal(),
     })
     return { ok: true }
   } catch (error) {
+    if (error instanceof Error && (error.name === 'OpsAbortError' || error.name === 'AbortError')) throw error
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
 }

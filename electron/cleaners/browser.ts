@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { throwIfStopped } from '../ops'
 import { dirSize, pathExists, removePath } from './fsutil'
 import type { BrowserId, BrowserProfile } from './types'
 
@@ -47,6 +48,12 @@ function chromiumBrowsers(): BrowserDef[] {
     { id: 'chrome', name: 'Google Chrome', userData: path.join(local, 'Google', 'Chrome', 'User Data') },
     { id: 'edge', name: 'Microsoft Edge', userData: path.join(local, 'Microsoft', 'Edge', 'User Data') },
     { id: 'brave', name: 'Brave', userData: path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data') },
+    // 搜狗浏览器（进程名 SogouExplorer），Chromium 内核，数据在 Local\Sogou\SogouExplorer\User Data
+    {
+      id: 'sogou',
+      name: '搜狗浏览器 (SogouExplorer)',
+      userData: path.join(local, 'Sogou', 'SogouExplorer', 'User Data'),
+    },
   ]
 }
 
@@ -66,6 +73,7 @@ async function listChromiumProfiles(def: BrowserDef): Promise<string[]> {
 async function existingNamed(root: string, names: string[]): Promise<string[]> {
   const found: string[] = []
   for (const name of names) {
+    throwIfStopped()
     const full = path.join(root, name)
     if (await pathExists(full)) found.push(full)
   }
@@ -104,6 +112,7 @@ async function listFirefoxProfiles(): Promise<BrowserProfile[]> {
   const profiles: BrowserProfile[] = []
 
   for (const entry of entries) {
+    throwIfStopped()
     if (!entry.isDirectory()) continue
     const profilePath = path.join(root, entry.name)
     const cachePaths = await existingNamed(profilePath, ['cache2', 'startupCache', 'OfflineCache', 'shader-cache'])
@@ -138,18 +147,24 @@ async function listFirefoxProfiles(): Promise<BrowserProfile[]> {
 
 async function sumSizes(paths: string[]): Promise<number> {
   let total = 0
-  for (const p of paths) total += await dirSize(p)
+  for (const p of paths) {
+    throwIfStopped()
+    total += await dirSize(p)
+  }
   return total
 }
 
 export async function scanBrowsers(): Promise<BrowserProfile[]> {
   const profiles: BrowserProfile[] = []
   for (const def of chromiumBrowsers()) {
+    throwIfStopped()
     const dirs = await listChromiumProfiles(def)
     for (const dir of dirs) {
+      throwIfStopped()
       profiles.push(await buildChromiumProfile(def, dir))
     }
   }
+  throwIfStopped()
   profiles.push(...(await listFirefoxProfiles()))
   return profiles.filter((p) => p.cacheBytes + p.cookieBytes + p.loginBytes > 0)
 }
@@ -163,6 +178,7 @@ export async function cleanBrowserProfiles(payload: {
   const errors: string[] = []
 
   for (const profile of payload.profiles) {
+    throwIfStopped()
     const targets = [...profile.cachePaths]
     if (!payload.keepCookies) {
       targets.push(...profile.cookiePaths)
@@ -175,6 +191,7 @@ export async function cleanBrowserProfiles(payload: {
     deletedBytes += profile.cacheBytes
 
     for (const target of [...new Set(targets)]) {
+      throwIfStopped()
       const result = await removePath(target)
       if (!result.ok && result.error) errors.push(`${target}: ${result.error}`)
     }

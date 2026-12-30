@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { throwIfStopped } from '../ops'
 import { pathExists, removePath } from './fsutil'
 import type { LargeFileItem } from './types'
 
@@ -28,12 +29,14 @@ export interface ScanLogEvent {
 
 export interface ScanOptions {
   extraRoots?: string[]
+  customRoots?: string[]
+  includeDefaultRoots?: boolean
   quiet?: boolean
   onLog?: (event: ScanLogEvent) => void
   shouldContinue?: () => Promise<boolean>
 }
 
-function defaultRoots(): string[] {
+export function defaultLargeFileRoots(): string[] {
   const home = os.homedir()
   return [
     path.join(home, 'Desktop'),
@@ -51,8 +54,26 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function uniqueRoots(roots: string[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const root of roots) {
+    const normalized = path.resolve(root.trim())
+    const key = normalized.toLowerCase()
+    if (!root.trim() || seen.has(key)) continue
+    seen.add(key)
+    result.push(normalized)
+  }
+  return result
+}
+
 export async function scanLargeFiles(minBytes: number, options: ScanOptions = {}): Promise<LargeFileItem[]> {
-  const roots = [...defaultRoots(), ...(options.extraRoots || [])]
+  const includeDefaults = options.includeDefaultRoots !== false
+  const roots = uniqueRoots([
+    ...(includeDefaults ? defaultLargeFileRoots() : []),
+    ...(options.customRoots || []),
+    ...(options.extraRoots || []),
+  ])
   const found: LargeFileItem[] = []
   const quiet = Boolean(options.quiet)
   let dirCount = 0
@@ -73,8 +94,13 @@ export async function scanLargeFiles(minBytes: number, options: ScanOptions = {}
     return options.shouldContinue()
   }
 
-  log('info', `启动大文件扫描 · 阈值 ${formatThreshold(minBytes)}`)
+  log('info', `启动大文件扫描 · 阈值 ${formatThreshold(minBytes)} · 根目录 ${roots.length} 个`)
+  if (roots.length === 0) {
+    log('warn', '未设置扫描根目录，已中止')
+    return []
+  }
 
+  try {
   for (const root of roots) {
     if (!(await checkpoint())) {
       log('stopped', '扫描已停止')
@@ -113,6 +139,13 @@ export async function scanLargeFiles(minBytes: number, options: ScanOptions = {}
   const result = sortAndLimit(found)
   log('done', `扫描完成 · 共发现 ${result.length} 个大文件`)
   return result
+  } catch (error) {
+    if (error instanceof Error && error.name === 'OpsAbortError') {
+      log('stopped', `扫描已停止 · 已发现 ${found.length} 个文件`)
+      return sortAndLimit(found)
+    }
+    throw error
+  }
 }
 
 async function walk(
@@ -139,6 +172,7 @@ async function walk(
   }
 
   for (const entry of entries) {
+    throwIfStopped()
     if (!(await hooks.checkpoint())) return true
     if (SKIP_DIR_NAMES.has(entry.name)) continue
     const full = path.join(dir, entry.name)
@@ -181,12 +215,14 @@ export async function deleteLargeFiles(paths: string[]): Promise<{ deletedBytes:
   let deletedBytes = 0
   const errors: string[] = []
   for (const target of paths) {
+    throwIfStopped()
     try {
       const stat = await fs.stat(target)
       const result = await removePath(target)
       if (result.ok) deletedBytes += stat.size
       else if (result.error) errors.push(`${target}: ${result.error}`)
     } catch (error) {
+      if (error instanceof Error && error.name === 'OpsAbortError') throw error
       errors.push(`${target}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }

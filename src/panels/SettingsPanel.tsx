@@ -108,6 +108,12 @@ export default function SettingsPanel() {
           >
             校验 Key
           </button>
+          <button className="btn danger" type="button" disabled={!busy} onClick={() => void window.cleaner.stopOps()}>
+            停止
+          </button>
+          <button className="btn danger" type="button" onClick={() => void window.cleaner.forceStopOps()}>
+            强制停止
+          </button>
           <button className="btn ghost" disabled={busy || !configured} onClick={clear}>
             清除 Key
           </button>
@@ -126,9 +132,9 @@ export default function SettingsPanel() {
           <div>使用说明：</div>
           <ul>
             <li>保存后点「校验 Key」，确认 DeepSeek 连通。</li>
-            <li>在「大文件清理」「C 盘专清」条目旁点击「AI 分析」。</li>
-            <li>C 盘专清会先给出系统判断；AI 用于二次研判高风险残留。</li>
-            <li>AI 建议仅供参考，删除前请自行确认。</li>
+            <li>在软件 / 插件 / 大文件 / C 盘条目旁可点「AI 分析」或「AI 联网分析」。</li>
+            <li>联网分析会先检索公开信息再研判，通常需等待 15–60 秒。</li>
+            <li>AI 弹窗置顶且可拖动；建议仅供参考，删除前请自行确认。</li>
           </ul>
         </div>
       </div>

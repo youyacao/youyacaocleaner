@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import AiAnalyzeButton from '../components/AiAnalyzeButton'
 import { formatBytes, riskLabel, type CDriveItem, type CDriveVerdict } from '../lib'
+import { useOpsAbort } from '../ops'
 
 interface LogLine {
   id: number
@@ -58,6 +59,18 @@ export default function CDrivePanel() {
   const [liveTip, setLiveTip] = useState('点击「扫描 C 盘」开始：系统将逐项列出内容并给出清理判断。')
   const logBoxRef = useRef<HTMLDivElement>(null)
   const logIdRef = useRef(0)
+  const opSeq = useRef(0)
+
+  useOpsAbort(() => {
+    opSeq.current += 1
+    setScanning(false)
+    setBusyClean(false)
+    setPaused(false)
+    setError(true)
+    const tip = '已强制停止当前操作。'
+    setMessage(tip)
+    setLiveTip(tip)
+  })
 
   const visible = useMemo(() => {
     return items.filter((item) => {
@@ -104,6 +117,7 @@ export default function CDrivePanel() {
 
   async function scan() {
     if (scanning) return
+    const seq = ++opSeq.current
     setScanning(true)
     setPaused(false)
     setError(false)
@@ -114,6 +128,7 @@ export default function CDrivePanel() {
     setLiveTip(tip)
     try {
       const result = await window.cleaner.scanCDrive()
+      if (seq !== opSeq.current) return
       setItems(result)
       setSelected(new Set(result.filter((i) => i.selectedByDefault).map((i) => i.id)))
       const cleanable = result.filter((i) => i.verdict === '建议清理' || i.verdict === '可清理但谨慎').length
@@ -121,13 +136,16 @@ export default function CDrivePanel() {
       setMessage(done)
       setLiveTip(done)
     } catch (err) {
+      if (seq !== opSeq.current) return
       setError(true)
       const text = err instanceof Error ? err.message : String(err)
       setMessage(text)
       setLiveTip(text)
     } finally {
-      setScanning(false)
-      setPaused(false)
+      if (seq === opSeq.current) {
+        setScanning(false)
+        setPaused(false)
+      }
     }
   }
 
@@ -145,10 +163,10 @@ export default function CDrivePanel() {
   }
 
   async function stopScan() {
-    if (!scanning) return
-    await window.cleaner.stopCDriveScan()
+    if (!busy) return
+    await window.cleaner.stopOps()
     setPaused(false)
-    setLiveTip('正在停止扫描…')
+    setLiveTip('正在停止当前操作…')
   }
 
   async function clean() {
@@ -160,29 +178,37 @@ export default function CDrivePanel() {
       )
       if (!ok) return
     }
+    const seq = ++opSeq.current
     setBusyClean(true)
+    setScanning(true)
     setError(false)
     const cleaningTip = `正在清理选中的 ${picked.length} 项 C 盘内容，预计释放 ${formatBytes(size)}…`
     setMessage(cleaningTip)
     setLiveTip(cleaningTip)
     try {
       const result = await window.cleaner.cleanCDrive(picked.map((p) => p.path))
+      if (seq !== opSeq.current) return
       const done = `已清理约 ${formatBytes(result.deletedBytes)}${result.errors.length ? `，${result.errors.length} 项失败（可能被占用或需管理员权限）` : ''}。正在刷新扫描结果…`
       setMessage(done)
       setLiveTip(done)
       const refreshed = await window.cleaner.scanCDrive()
+      if (seq !== opSeq.current) return
       setItems(refreshed)
       setSelected(new Set(refreshed.filter((i) => i.selectedByDefault).map((i) => i.id)))
       const finalTip = `清理完成。当前列出 ${refreshed.length} 项，可继续勾选清理或点 AI 分析。`
       setMessage(finalTip)
       setLiveTip(finalTip)
     } catch (err) {
+      if (seq !== opSeq.current) return
       setError(true)
       const text = err instanceof Error ? err.message : String(err)
       setMessage(text)
       setLiveTip(text)
     } finally {
-      setBusyClean(false)
+      if (seq === opSeq.current) {
+        setBusyClean(false)
+        setScanning(false)
+      }
     }
   }
 
@@ -241,11 +267,14 @@ export default function CDrivePanel() {
           <button className="btn ghost" disabled={busy} onClick={scan}>
             扫描 C 盘
           </button>
-          <button className="btn ghost" disabled={!scanning} onClick={pauseOrResume}>
+          <button className="btn ghost" disabled={!scanning || busyClean} onClick={pauseOrResume}>
             {paused ? '继续' : '暂停'}
           </button>
-          <button className="btn danger" disabled={!scanning} onClick={stopScan}>
+          <button className="btn danger" disabled={!busy} onClick={() => void stopScan()}>
             停止
+          </button>
+          <button className="btn danger" type="button" onClick={() => void window.cleaner.forceStopOps()}>
+            强制停止
           </button>
           <button className="btn ghost" disabled={busy || items.length === 0} onClick={selectSuggested}>
             仅选建议清理

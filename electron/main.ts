@@ -1,25 +1,34 @@
-import { app, BrowserWindow, ipcMain, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
 import { scanBrowsers, cleanBrowserProfiles } from './cleaners/browser'
-import { scanSoftware, uninstallSoftware } from './cleaners/software'
+import { scanAllSoftware, scanAllExtensions, uninstallSoftware } from './cleaners/software'
 import { scanLargeFiles, deleteLargeFiles, type ScanLogEvent } from './cleaners/largeFiles'
 import { scanCDrive, cleanCDriveItems, type CDriveScanLog } from './cleaners/cDrive'
-import { analyzeWithDeepseek, testDeepseekConnection, type AiAnalyzeTarget } from './ai/deepseek'
+import {
+  analyzeWithDeepseek,
+  analyzeOnlineWithDeepseek,
+  testDeepseekConnection,
+  type AiAnalyzeTarget,
+} from './ai/deepseek'
 import {
   clearDeepseekApiKey,
   getDeepseekKeyInfo,
   saveDeepseekApiKey,
 } from './settings/store'
 import type { BrowserProfile, SoftwareItem } from './cleaners/types'
+import {
+  checkpoint,
+  getOpsStatus,
+  isStopped,
+  pauseOps,
+  requestForceStop,
+  requestStop,
+  resumeOps,
+  runJob,
+} from './ops'
 
-type ScanController = {
-  paused: boolean
-  stopped: boolean
-}
-
-let activeScan: ScanController | null = null
-let activeCScan: ScanController | null = null
+let scanBusy = false
 
 function resolveAppIcon(): string {
   const candidates = [
@@ -66,11 +75,10 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function bindScanControl(controller: () => ScanController | null, sendLog: (payload: ScanLogEvent | CDriveScanLog) => void) {
+function bindScanControl(sendLog: (payload: ScanLogEvent | CDriveScanLog) => void) {
   let pauseNotified = false
   return async () => {
-    const active = controller()
-    while (active?.paused && !active.stopped) {
+    while (getOpsStatus().paused && !isStopped()) {
       if (!pauseNotified) {
         pauseNotified = true
         sendLog({
@@ -79,9 +87,9 @@ function bindScanControl(controller: () => ScanController | null, sendLog: (payl
           found: 0,
         })
       }
-      await sleep(160)
+      await sleep(80)
     }
-    if (pauseNotified && active && !active.stopped) {
+    if (pauseNotified && !isStopped()) {
       pauseNotified = false
       sendLog({
         level: 'info',
@@ -89,7 +97,7 @@ function bindScanControl(controller: () => ScanController | null, sendLog: (payl
         found: 0,
       })
     }
-    return Boolean(active && !active.stopped)
+    return checkpoint()
   }
 }
 
@@ -98,88 +106,96 @@ app.whenReady().then(() => {
     app.setAppUserModelId('com.youyacao.cleaner')
   }
 
-  ipcMain.handle('browser:scan', () => scanBrowsers())
+  ipcMain.handle('browser:scan', () => runJob(() => scanBrowsers()))
   ipcMain.handle(
     'browser:clean',
     (_event, payload: { profiles: BrowserProfile[]; keepCookies: boolean; keepLogin: boolean }) =>
-      cleanBrowserProfiles(payload),
+      runJob(() => cleanBrowserProfiles(payload)),
   )
-  ipcMain.handle('software:scan', (_event, idleDays: number) => scanSoftware(idleDays))
-  ipcMain.handle('software:uninstall', (_event, item: SoftwareItem) => uninstallSoftware(item))
+  ipcMain.handle('software:scan-apps', () => runJob(() => scanAllSoftware()))
+  ipcMain.handle('software:scan-extensions', () => runJob(() => scanAllExtensions()))
+  ipcMain.handle('software:uninstall', (_event, item: SoftwareItem) => runJob(() => uninstallSoftware(item)))
 
-  ipcMain.handle('files:scan', async (event, minBytes: number) => {
-    if (activeScan || activeCScan) throw new Error('已有扫描任务在进行中')
-    activeScan = { paused: false, stopped: false }
-    const sendLog = (payload: ScanLogEvent) => {
-      if (!event.sender.isDestroyed()) event.sender.send('files:scan-log', payload)
-    }
-    try {
-      return await scanLargeFiles(minBytes, {
-        onLog: sendLog,
-        shouldContinue: bindScanControl(() => activeScan, sendLog),
-      })
-    } finally {
-      activeScan = null
-    }
-  })
+  ipcMain.handle(
+    'files:scan',
+    async (
+      event,
+      payload: number | { minBytes: number; customRoots?: string[]; includeDefaultRoots?: boolean },
+    ) => {
+      if (scanBusy) throw new Error('已有扫描任务在进行中')
+      const minBytes = typeof payload === 'number' ? payload : payload.minBytes
+      const customRoots = typeof payload === 'number' ? [] : payload.customRoots || []
+      const includeDefaultRoots = typeof payload === 'number' ? true : payload.includeDefaultRoots !== false
+      scanBusy = true
+      const sendLog = (payloadLog: ScanLogEvent) => {
+        if (!event.sender.isDestroyed()) event.sender.send('files:scan-log', payloadLog)
+      }
+      try {
+        return await runJob(() =>
+          scanLargeFiles(minBytes, {
+            customRoots,
+            includeDefaultRoots,
+            onLog: sendLog,
+            shouldContinue: bindScanControl(sendLog),
+          }),
+        )
+      } finally {
+        scanBusy = false
+      }
+    },
+  )
 
-  ipcMain.handle('files:scan-pause', () => {
-    if (!activeScan || activeScan.stopped) return { ok: false }
-    activeScan.paused = true
-    return { ok: true }
-  })
-  ipcMain.handle('files:scan-resume', () => {
-    if (!activeScan || activeScan.stopped) return { ok: false }
-    activeScan.paused = false
-    return { ok: true }
-  })
-  ipcMain.handle('files:scan-stop', () => {
-    if (!activeScan) return { ok: false }
-    activeScan.stopped = true
-    activeScan.paused = false
-    return { ok: true }
-  })
-  ipcMain.handle('files:delete', (_event, paths: string[]) => deleteLargeFiles(paths))
+  ipcMain.handle('files:scan-pause', () => pauseOps())
+  ipcMain.handle('files:scan-resume', () => resumeOps())
+  ipcMain.handle('files:scan-stop', () => requestStop())
+  ipcMain.handle('files:delete', (_event, paths: string[]) => runJob(() => deleteLargeFiles(paths)))
 
   ipcMain.handle('cdrive:scan', async (event) => {
-    if (activeScan || activeCScan) throw new Error('已有扫描任务在进行中')
-    activeCScan = { paused: false, stopped: false }
+    if (scanBusy) throw new Error('已有扫描任务在进行中')
+    scanBusy = true
     const sendLog = (payload: CDriveScanLog) => {
       if (!event.sender.isDestroyed()) event.sender.send('cdrive:scan-log', payload)
     }
     try {
-      return await scanCDrive({
-        onLog: sendLog,
-        shouldContinue: bindScanControl(() => activeCScan, sendLog),
-      })
+      return await runJob(() =>
+        scanCDrive({
+          onLog: sendLog,
+          shouldContinue: bindScanControl(sendLog),
+        }),
+      )
     } finally {
-      activeCScan = null
+      scanBusy = false
     }
   })
-  ipcMain.handle('cdrive:scan-pause', () => {
-    if (!activeCScan || activeCScan.stopped) return { ok: false }
-    activeCScan.paused = true
-    return { ok: true }
-  })
-  ipcMain.handle('cdrive:scan-resume', () => {
-    if (!activeCScan || activeCScan.stopped) return { ok: false }
-    activeCScan.paused = false
-    return { ok: true }
-  })
-  ipcMain.handle('cdrive:scan-stop', () => {
-    if (!activeCScan) return { ok: false }
-    activeCScan.stopped = true
-    activeCScan.paused = false
-    return { ok: true }
-  })
-  ipcMain.handle('cdrive:clean', (_event, paths: string[]) => cleanCDriveItems(paths))
+  ipcMain.handle('cdrive:scan-pause', () => pauseOps())
+  ipcMain.handle('cdrive:scan-resume', () => resumeOps())
+  ipcMain.handle('cdrive:scan-stop', () => requestStop())
+  ipcMain.handle('cdrive:clean', (_event, paths: string[]) => runJob(() => cleanCDriveItems(paths)))
+
+  ipcMain.handle('ops:stop', () => requestStop())
+  ipcMain.handle('ops:force-stop', () => requestForceStop())
+  ipcMain.handle('ops:status', () => getOpsStatus())
+  ipcMain.handle('ops:pause', () => pauseOps())
+  ipcMain.handle('ops:resume', () => resumeOps())
 
   ipcMain.handle('settings:deepseek:get', () => getDeepseekKeyInfo())
   ipcMain.handle('settings:deepseek:save', (_event, apiKey: string) => saveDeepseekApiKey(apiKey))
   ipcMain.handle('settings:deepseek:clear', () => clearDeepseekApiKey())
-  ipcMain.handle('ai:analyze', (_event, target: AiAnalyzeTarget) => analyzeWithDeepseek(target))
-  ipcMain.handle('ai:test', () => testDeepseekConnection())
+  ipcMain.handle('ai:analyze', (_event, target: AiAnalyzeTarget) => runJob(() => analyzeWithDeepseek(target)))
+  ipcMain.handle('ai:analyze-online', (_event, target: AiAnalyzeTarget) =>
+    runJob(() => analyzeOnlineWithDeepseek(target)),
+  )
+  ipcMain.handle('ai:test', () => runJob(() => testDeepseekConnection()))
 
+  ipcMain.handle('dialog:pick-folder', async () => {
+    const win = BrowserWindow.getFocusedWindow() || BrowserWindow.getAllWindows()[0]
+    const result = await dialog.showOpenDialog(win ?? undefined, {
+      title: '选择大文件扫描根目录',
+      properties: ['openDirectory'],
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    return result.filePaths[0]
+  })
   ipcMain.handle('shell:show', (_event, target: string) => shell.showItemInFolder(target))
   ipcMain.handle('shell:open', (_event, url: string) => {
     if (/^https?:\/\//i.test(url)) return shell.openExternal(url)

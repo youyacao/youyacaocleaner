@@ -3,7 +3,8 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { dirSize, pathExists, removePath } from './fsutil'
+import { abortAwareSignal, throwIfStopped } from '../ops'
+import { cleanRegistryText, decodeWinStdout, dirSize, pathExists, removePath } from './fsutil'
 
 const execFileAsync = promisify(execFile)
 
@@ -113,6 +114,9 @@ async function listInstalledSoftware(): Promise<{ locations: Set<string>; names:
   for (const hive of hives) {
     const script = `
       $ErrorActionPreference = 'SilentlyContinue'
+      [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+      $OutputEncoding = [Console]::OutputEncoding
+      try { chcp 65001 | Out-Null } catch {}
       Get-ItemProperty '${hive}\\*' |
         Where-Object { $_.DisplayName } |
         Select-Object DisplayName, InstallLocation |
@@ -122,9 +126,9 @@ async function listInstalledSoftware(): Promise<{ locations: Set<string>; names:
       const { stdout } = await execFileAsync(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-Command', script],
-        { windowsHide: true, maxBuffer: 20 * 1024 * 1024 },
+        { windowsHide: true, maxBuffer: 20 * 1024 * 1024, encoding: 'buffer', signal: abortAwareSignal() },
       )
-      const trimmed = stdout.trim()
+      const trimmed = decodeWinStdout(stdout as unknown as Buffer).trim()
       if (!trimmed) continue
       const parsed = JSON.parse(trimmed) as Array<{ DisplayName?: string; InstallLocation?: string }> | {
         DisplayName?: string
@@ -132,12 +136,13 @@ async function listInstalledSoftware(): Promise<{ locations: Set<string>; names:
       }
       const rows = Array.isArray(parsed) ? parsed : [parsed]
       for (const row of rows) {
-        const name = (row.DisplayName || '').trim().toLowerCase()
+        const name = cleanRegistryText(row.DisplayName).toLowerCase()
         if (name) names.add(name)
-        const loc = (row.InstallLocation || '').replace(/^"+|"+$/g, '').trim().toLowerCase()
+        const loc = cleanRegistryText(row.InstallLocation).replace(/^"+|"+$/g, '').trim().toLowerCase()
         if (loc) locations.add(path.normalize(loc))
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && (error.name === 'OpsAbortError' || error.name === 'AbortError')) throw error
       /* ignore */
     }
   }
@@ -425,6 +430,7 @@ async function findProgramLeftovers(installed: { locations: Set<string>; names: 
       continue
     }
     for (const entry of entries) {
+      throwIfStopped()
       if (!entry.isDirectory()) continue
       const lower = entry.name.toLowerCase()
       if (protectedNames.has(lower)) continue
@@ -505,6 +511,7 @@ async function findAppDataLeftovers(installed: { locations: Set<string>; names: 
   }
 
   for (const entry of entries) {
+    throwIfStopped()
     if (!entry.isDirectory()) continue
     const lower = entry.name.toLowerCase()
     if (skip.has(lower)) continue
@@ -535,7 +542,8 @@ async function findAppDataLeftovers(installed: { locations: Set<string>; names: 
         selectedByDefault: false,
         cleanHint: '高概率是卸载残留配置/缓存，删除前建议 AI 分析或打开目录确认。',
       })
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.name === 'OpsAbortError') throw error
       /* ignore */
     }
   }
@@ -572,14 +580,32 @@ export async function scanCDrive(options: CDriveScanOptions = {}): Promise<CDriv
   }
 
   log(options, 'info', '读取已安装软件路径/名称，用于识别残留…', found)
-  const installed = await listInstalledSoftware()
+  let installed: { locations: Set<string>; names: Set<string> }
+  try {
+    installed = await listInstalledSoftware()
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'OpsAbortError' || error.name === 'AbortError')) {
+      log(options, 'stopped', '扫描已停止', found)
+      return items
+    }
+    throw error
+  }
   log(options, 'info', `已读取安装路径 ${installed.locations.size} 条、软件名 ${installed.names.size} 条`, found)
 
-  const candidates = [
-    ...buildStaticCandidates(),
-    ...(await findProgramLeftovers(installed)),
-    ...(await findAppDataLeftovers(installed)),
-  ]
+  let candidates: Candidate[] = []
+  try {
+    candidates = [
+      ...buildStaticCandidates(),
+      ...(await findProgramLeftovers(installed)),
+      ...(await findAppDataLeftovers(installed)),
+    ]
+  } catch (error) {
+    if (error instanceof Error && error.name === 'OpsAbortError') {
+      log(options, 'stopped', `扫描已停止 · 已列出 ${items.length} 项`, found)
+      return sortItems(items)
+    }
+    throw error
+  }
 
   for (const candidate of candidates) {
     if (!(await checkpoint())) {
@@ -588,7 +614,19 @@ export async function scanCDrive(options: CDriveScanOptions = {}): Promise<CDriv
     }
 
     log(options, 'info', `检测: ${candidate.name}`, found, candidate.path)
-    const { sizeBytes, status } = await measurePath(candidate.path)
+    let sizeBytes = 0
+    let status: CDriveItem['status'] = 'missing'
+    try {
+      const measured = await measurePath(candidate.path)
+      sizeBytes = measured.sizeBytes
+      status = measured.status
+    } catch (error) {
+      if (error instanceof Error && error.name === 'OpsAbortError') {
+        log(options, 'stopped', `扫描已停止 · 已列出 ${items.length} 项`, found)
+        return sortItems(items)
+      }
+      throw error
+    }
     const judged = buildJudgment(candidate, sizeBytes, status)
 
     // 常驻清单：静态项全部列出；残留仅在存在且有占用时列出
@@ -643,6 +681,7 @@ export async function cleanCDriveItems(paths: string[]): Promise<{ deletedBytes:
   let deletedBytes = 0
   const errors: string[] = []
   for (const target of paths) {
+    throwIfStopped()
     const normalized = path.normalize(target)
     if (!/^[cC]:\\/.test(normalized)) {
       errors.push(`${target}: 仅允许清理 C 盘路径`)
@@ -679,6 +718,7 @@ export async function cleanCDriveItems(paths: string[]): Promise<{ deletedBytes:
       if (cleanContentsOnly) {
         const entries = await fs.readdir(normalized, { withFileTypes: true })
         for (const entry of entries) {
+          throwIfStopped()
           // Keep critical explorer settings if present
           if (/\\Explorer$/i.test(normalized) && !/thumbcache/i.test(entry.name) && !/\.db$/i.test(entry.name)) {
             continue
@@ -698,6 +738,7 @@ export async function cleanCDriveItems(paths: string[]): Promise<{ deletedBytes:
         else if (result.error) errors.push(`${normalized}: ${result.error}`)
       }
     } catch (error) {
+      if (error instanceof Error && error.name === 'OpsAbortError') throw error
       errors.push(`${target}: ${error instanceof Error ? error.message : String(error)}`)
     }
   }

@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { formatBytes, type BrowserProfile } from '../lib'
+import { useOpsAbort } from '../ops'
 
 export default function BrowserPanel() {
   const [profiles, setProfiles] = useState<BrowserProfile[]>([])
@@ -9,6 +10,14 @@ export default function BrowserPanel() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState(false)
+  const opSeq = useRef(0)
+
+  useOpsAbort(() => {
+    opSeq.current += 1
+    setBusy(false)
+    setError(true)
+    setMessage('已强制停止当前操作。')
+  })
 
   const keyOf = (p: BrowserProfile) => `${p.browserId}:${p.profilePath}`
 
@@ -24,41 +33,48 @@ export default function BrowserPanel() {
   }, [profiles, selected, keepCookies, keepLogin])
 
   async function scan() {
+    const seq = ++opSeq.current
     setBusy(true)
     setMessage('正在扫描浏览器缓存…')
     setError(false)
     try {
       const result = await window.cleaner.scanBrowsers()
+      if (seq !== opSeq.current) return
       setProfiles(result)
       setSelected(new Set(result.map(keyOf)))
       setMessage(result.length ? `扫描完成，发现 ${result.length} 个浏览器配置。` : '未发现可清理的浏览器缓存。')
     } catch (err) {
+      if (seq !== opSeq.current) return
       setError(true)
       setMessage(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (seq === opSeq.current) setBusy(false)
     }
   }
 
   async function clean() {
     const targets = profiles.filter((p) => selected.has(keyOf(p)))
     if (!targets.length) return
+    const seq = ++opSeq.current
     setBusy(true)
     setError(false)
     setMessage('正在清理缓存…建议先关闭相关浏览器。')
     try {
       const result = await window.cleaner.cleanBrowsers({ profiles: targets, keepCookies, keepLogin })
+      if (seq !== opSeq.current) return
       const refreshed = await window.cleaner.scanBrowsers()
+      if (seq !== opSeq.current) return
       setProfiles(refreshed)
       setSelected(new Set(refreshed.map(keyOf)))
       setMessage(
         `清理完成，预计释放 ${formatBytes(result.deletedBytes)}${result.errors.length ? `，${result.errors.length} 项被占用未能删除` : ''}。`,
       )
     } catch (err) {
+      if (seq !== opSeq.current) return
       setError(true)
       setMessage(err instanceof Error ? err.message : String(err))
     } finally {
-      setBusy(false)
+      if (seq === opSeq.current) setBusy(false)
     }
   }
 
@@ -84,10 +100,16 @@ export default function BrowserPanel() {
             保留登录状态
           </label>
         </div>
-        <div>
+        <div className="scan-actions">
           <button className="btn ghost" disabled={busy} onClick={scan}>
             扫描
-          </button>{' '}
+          </button>
+          <button className="btn danger" disabled={!busy} onClick={() => void window.cleaner.stopOps()}>
+            停止
+          </button>
+          <button className="btn danger" type="button" onClick={() => void window.cleaner.forceStopOps()}>
+            强制停止
+          </button>
           <button className="btn primary" disabled={busy || selected.size === 0} onClick={clean}>
             清理选中项
           </button>
@@ -110,7 +132,12 @@ export default function BrowserPanel() {
       </div>
 
       <div className="list">
-        {profiles.length === 0 && <div className="empty">点击扫描，查看 Chrome / Edge / Firefox / Brave 缓存占用。</div>}
+        {profiles.length === 0 && (
+          <div className="empty">
+            点击扫描，查看 Chrome / Edge / Firefox / Brave / 搜狗浏览器（SogouExplorer）缓存占用。清理搜狗前请先退出
+            SogouExplorer 进程。
+          </div>
+        )}
         {profiles.map((p) => {
           const key = keyOf(p)
           return (
