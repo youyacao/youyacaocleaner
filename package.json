@@ -1,7 +1,7 @@
 {
   "name": "youyacaocleaner",
-  "version": "1.0.1",
-  "description": "优雅草电脑清理器 - 浏览器缓存 / 无用软件 / 大文件 / C盘专清 / DeepSeek智能分析",
+  "version": "1.0.2",
+  "description": "优雅草电脑清理器 - 浏览器缓存(含搜狗) / 软件清理 / 插件清理 / 大文件 / C盘专清 / DeepSeek智能与联网分析",
   "main": "dist-electron/main.js",
   "author": "YouYaCao",
   "license": "MIT",

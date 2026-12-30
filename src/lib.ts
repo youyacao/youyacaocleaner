@@ -1,6 +1,6 @@
-export type TabId = 'browser' | 'software' | 'files' | 'cdrive' | 'settings'
+export type TabId = 'browser' | 'software' | 'extensions' | 'files' | 'cdrive' | 'settings'
 
-export type BrowserId = 'chrome' | 'edge' | 'firefox' | 'brave'
+export type BrowserId = 'chrome' | 'edge' | 'firefox' | 'brave' | 'sogou'
 
 export interface BrowserProfile {
   browserId: BrowserId
@@ -59,6 +59,9 @@ export interface AiAnalyzeResult {
   advice: string
   raw?: string
   error?: string
+  mode?: 'local' | 'online'
+  references?: string
+  waitedMs?: number
 }
 
 export function formatBytes(bytes: number): string {

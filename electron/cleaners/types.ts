@@ -1,4 +1,4 @@
-export type BrowserId = 'chrome' | 'edge' | 'firefox' | 'brave'
+export type BrowserId = 'chrome' | 'edge' | 'firefox' | 'brave' | 'sogou'
 
 export interface BrowserProfile {
   browserId: BrowserId
