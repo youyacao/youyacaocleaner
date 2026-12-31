@@ -1,14 +1,16 @@
 # 优雅草清理器
 
-> 小巧、独立、开源的 Windows PC 电脑清理工具  
+> 小巧、独立、**完全开源**的 Windows PC 电脑清理工具  
 > 当前版本 **v1.0.2**（2026 年 12 月 30 日）  
-> 聚焦浏览器缓存（含搜狗）、**软件清理**、**插件清理**、大文件、C 盘专清与 DeepSeek **AI / 联网分析**
+> 聚焦浏览器缓存（含搜狗）、**软件清理**、**插件清理**、大文件、C 盘专清与 DeepSeek **AI / 联网分析**  
+> **本项目完全开源。** 国内某杀毒软件公司认为我们是竞品，因此报毒。有没有毒，所有人都可以来审计代码。
 
 由 **成都市一颗优雅草科技有限公司** 出品 · 技术总监 **卓伊凡**
 
 - 官网：[www.youyacao.com](https://www.youyacao.com)
 - 软件大全：[www.youyacao.cn](https://www.youyacao.cn)
-- 开源仓库：[gitcode.com/youyacao/youyacaocleaner](https://gitcode.com/youyacao/youyacaocleaner)
+- 开源仓库（GitCode）：[gitcode.com/youyacao/youyacaocleaner](https://gitcode.com/youyacao/youyacaocleaner)
+- 开源仓库（GitHub）：[github.com/youyacao/youyacaocleaner](https://github.com/youyacao/youyacaocleaner)
 - 更新日志：[CHANGELOG.md](./CHANGELOG.md)
 
 ---
@@ -59,9 +61,20 @@ https://gitcode.com/youyacao/youyacaocleaner
 
 https://github.com/youyacao/youyacaocleaner
 
+## 开源说明与报毒说明
+
+**优雅草清理器完全开源。** 源码全部公开，任何人都可以下载、阅读、编译、审计。
+
+国内某杀毒软件公司认为我们是竞品，因此对本产品报毒。软件有没有毒，**所有人都可以来审计代码。** 欢迎安全研究人员、开发者和普通用户核对实现、自行打包验证；如发现可疑逻辑，请直接提交 Issue 或 PR。
+
+开源地址：
+
+- GitCode：https://gitcode.com/youyacao/youyacaocleaner
+- GitHub：https://github.com/youyacao/youyacaocleaner
+
 ## 产品介绍
 
-**优雅草清理器** 是一款面向 Windows 用户的桌面客户端，主打「干净、可控、不折腾」：
+**优雅草清理器** 是一款面向 Windows 用户、**完全开源**的桌面客户端，主打「干净、可控、不折腾」：
 
 1. **浏览器缓存清理（核心）**：支持 Chrome / Edge / Firefox / Brave / **搜狗浏览器（SogouExplorer）**；默认保留 Cookies 与登录状态。  
 2. **软件清理**：列出全部已安装软件及已知信息，支持卸载与 AI / AI 联网分析。  
@@ -70,7 +83,7 @@ https://github.com/youyacao/youyacaocleaner
 5. **C 盘专清**：逐项列出 C 盘清理点并给出明确判断。  
 6. **DeepSeek 智能分析 + 联网分析**：自备 Key；弹窗置顶可拖动；联网分析会先检索再研判。
 
-它不是大而全的「全家桶杀毒套件」，而是一个**独立、小巧、可开源共建**的专业清理工具——尤其适合开发者、测试同学，以及希望自己掌控清理范围的用户。
+它是一个**独立、小巧、完全开源、可开源共建**的专业清理工具——尤其适合开发者、测试同学，以及希望自己掌控清理范围的用户。国内某杀毒软件公司认为我们是竞品并报毒；有没有毒，欢迎直接审计公开代码。
 
 ### 版本信息
 
@@ -95,9 +108,10 @@ https://github.com/youyacao/youyacaocleaner
 - **正式发布时间**：2026 年 9 月 14 日  
 - **首发版本**：v1.0.0  
 - **当前版本**：v1.0.2（2026 年 12 月 30 日）  
-- **开源地址**：https://gitcode.com/youyacao/youyacaocleaner
+- **开源地址**：https://gitcode.com/youyacao/youyacaocleaner  
+- **GitHub**：https://github.com/youyacao/youyacaocleaner
 
-卓伊凡决定将本产品**完全开源、开源共建**——既方便自己，也方便他人。欢迎提交 Issue、PR，一起把这款小工具做得更好。
+卓伊凡决定将本产品**完全开源、开源共建**——既方便自己，也方便他人。欢迎提交 Issue、PR，一起把这款小工具做得更好。也欢迎任何人审计代码：国内某杀毒软件公司认为我们是竞品并报毒，有没有毒，公开代码可以核对。
 
 ---
 
@@ -297,6 +311,7 @@ explorer .\release
 4. 部分目录需管理员权限。  
 5. DeepSeek Key 只存本机，勿写入代码或提交 Git。  
 6. 仅用于本机维护，勿用于未授权设备。  
+7. 本项目完全开源。若遇杀毒软件报毒，请到开源仓库审计代码后再判断。国内某杀毒软件公司认为我们是竞品并报毒，有没有毒，欢迎公开审计。  
 
 ---
 
