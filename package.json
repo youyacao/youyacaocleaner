@@ -1,9 +1,11 @@
 {
   "name": "youyacaocleaner",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "优雅草电脑清理器 - 浏览器缓存(含搜狗) / 软件清理 / 插件清理 / 大文件 / C盘专清 / DeepSeek智能与联网分析",
   "main": "dist-electron/main.js",
-  "author": "YouYaCao",
+  "author": {
+    "name": "成都市一颗优雅草科技有限公司"
+  },
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -47,11 +49,34 @@
         "to": "icon.ico"
       }
     ],
+    "copyright": "Copyright © 2026 成都市一颗优雅草科技有限公司",
     "win": {
       "icon": "build/icon.ico",
+      "legalTrademarks": "优雅草",
+      "requestedExecutionLevel": "asInvoker",
       "target": [
         "nsis"
       ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "language": "2052",
+      "installerLanguages": [
+        "zh_CN"
+      ],
+      "license": "build/eula.txt",
+      "include": "build/installer.nsh",
+      "shortcutName": "优雅草清理器",
+      "uninstallDisplayName": "优雅草清理器 ${version}",
+      "artifactName": "优雅草清理器 Setup ${version}.${ext}",
+      "warningsAsErrors": false
     }
   }
 }

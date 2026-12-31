@@ -1,12 +1,9 @@
-import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { promisify } from 'node:util'
-import { abortAwareSignal, throwIfStopped } from '../ops'
-import { cleanRegistryText, decodeWinStdout, dirSize, pathExists, removePath } from './fsutil'
-
-const execFileAsync = promisify(execFile)
+import { throwIfStopped } from '../ops'
+import { cleanRegistryText, dirSize, pathExists, removePath } from './fsutil'
+import { queryUninstallEntries } from './registry'
 
 export type CDriveCategory = 'temp' | 'cache' | 'update' | 'leftover' | 'dump' | 'devtools' | 'system'
 
@@ -104,47 +101,15 @@ function buildJudgment(candidate: Candidate, sizeBytes: number, status: CDriveIt
 }
 
 async function listInstalledSoftware(): Promise<{ locations: Set<string>; names: Set<string> }> {
-  const hives = [
-    'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-  ]
   const locations = new Set<string>()
   const names = new Set<string>()
-  for (const hive of hives) {
-    const script = `
-      $ErrorActionPreference = 'SilentlyContinue'
-      [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-      $OutputEncoding = [Console]::OutputEncoding
-      try { chcp 65001 | Out-Null } catch {}
-      Get-ItemProperty '${hive}\\*' |
-        Where-Object { $_.DisplayName } |
-        Select-Object DisplayName, InstallLocation |
-        ConvertTo-Json -Compress
-    `
-    try {
-      const { stdout } = await execFileAsync(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', script],
-        { windowsHide: true, maxBuffer: 20 * 1024 * 1024, encoding: 'buffer', signal: abortAwareSignal() },
-      )
-      const trimmed = decodeWinStdout(stdout as unknown as Buffer).trim()
-      if (!trimmed) continue
-      const parsed = JSON.parse(trimmed) as Array<{ DisplayName?: string; InstallLocation?: string }> | {
-        DisplayName?: string
-        InstallLocation?: string
-      }
-      const rows = Array.isArray(parsed) ? parsed : [parsed]
-      for (const row of rows) {
-        const name = cleanRegistryText(row.DisplayName).toLowerCase()
-        if (name) names.add(name)
-        const loc = cleanRegistryText(row.InstallLocation).replace(/^"+|"+$/g, '').trim().toLowerCase()
-        if (loc) locations.add(path.normalize(loc))
-      }
-    } catch (error) {
-      if (error instanceof Error && (error.name === 'OpsAbortError' || error.name === 'AbortError')) throw error
-      /* ignore */
-    }
+  const rows = await queryUninstallEntries({ includeSystemComponents: true })
+  for (const row of rows) {
+    throwIfStopped()
+    const name = cleanRegistryText(row.DisplayName).toLowerCase()
+    if (name) names.add(name)
+    const loc = cleanRegistryText(row.InstallLocation).replace(/^"+|"+$/g, '').trim().toLowerCase()
+    if (loc) locations.add(path.normalize(loc))
   }
   return { locations, names }
 }

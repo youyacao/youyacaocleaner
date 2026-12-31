@@ -9,8 +9,8 @@ import type { TabId } from './lib'
 import companyLogo from './clogo.png'
 import appIcon from './logo.png'
 
-const APP_VERSION = 'v1.0.2'
-const RELEASE_NOTE = '2026年9月14日卓伊凡首发 · 2026年12月30日发布 v1.0.2'
+const APP_VERSION = 'v1.0.3'
+const RELEASE_NOTE = '2026年9月14日卓伊凡首发 · 2026年12月31日发布 v1.0.3'
 const COPYRIGHT = '© 2026 卓伊凡 · 优雅草科技'
 const OFFICIAL_NOTICE =
   '请通过正规渠道下载优雅草产品。优雅草官方产品均会进行数字签名；未签名或签名不可信的安装包可能为假冒，请认准官方渠道。本公司产品将陆续上架应用商店，因审核与上架手续较繁琐，敬请耐心等待。'

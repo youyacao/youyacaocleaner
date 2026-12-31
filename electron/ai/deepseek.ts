@@ -135,7 +135,7 @@ async function fetchWebReferences(target: AiAnalyzeTarget): Promise<string> {
       const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(q)}&format=json&no_html=1&skip_disambig=1`
       throwIfStopped()
       const res = await fetch(url, {
-        headers: { 'User-Agent': 'YouYaCaoCleaner/1.0.2' },
+        headers: { 'User-Agent': 'YouYaCaoCleaner/1.0.3' },
         signal: abortAwareSignal(12_000),
       })
       if (!res.ok) continue
@@ -171,7 +171,7 @@ async function fetchWebReferences(target: AiAnalyzeTarget): Promise<string> {
     const q = encodeURIComponent(`${baseName} Windows 删除 安全`)
     throwIfStopped()
     const res = await fetch(`https://html.duckduckgo.com/html/?q=${q}`, {
-      headers: { 'User-Agent': 'Mozilla/5.0 YouYaCaoCleaner/1.0.2' },
+      headers: { 'User-Agent': 'Mozilla/5.0 YouYaCaoCleaner/1.0.3' },
       signal: abortAwareSignal(15_000),
     })
     if (res.ok) {

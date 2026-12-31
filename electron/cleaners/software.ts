@@ -5,25 +5,12 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { abortAwareSignal, throwIfStopped } from '../ops'
 import { cleanRegistryText, daysSince, dirSize, pathExists } from './fsutil'
+import { queryUninstallEntries } from './registry'
 import type { SoftwareItem } from './types'
 
 const execFileAsync = promisify(execFile)
 
-function quotePs(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`
-}
-
-interface UninstallRow {
-  DisplayName?: string
-  DisplayVersion?: string
-  Publisher?: string
-  InstallDate?: string
-  InstallLocation?: string
-  UninstallString?: string
-  EstimatedSize?: number
-  QuietUninstallString?: string
-  PSChildName?: string
-}
+const BLOCKED_UNINSTALL_HOSTS = /^(cmd|powershell|pwsh|wscript|cscript|mshta)(\.exe)?$/i
 
 function parseInstallDate(raw?: string): Date | null {
   if (!raw || !/^\d{8}$/.test(raw)) return null
@@ -59,54 +46,60 @@ async function lastUsedFromLocation(location: string): Promise<Date | null> {
   }
 }
 
-async function queryUninstallHive(hivePath: string): Promise<UninstallRow[]> {
-  const tmp = path.join(
-    os.tmpdir(),
-    `yyc-uninstall-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`,
-  )
-  const script = `
-    $ErrorActionPreference = 'SilentlyContinue'
-    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-    $OutputEncoding = [Console]::OutputEncoding
-    try { chcp 65001 | Out-Null } catch {}
-    $outFile = ${quotePs(tmp)}
-    $items = @(Get-ItemProperty '${hivePath.replace(/'/g, "''")}\\*' |
-      Where-Object { $_.DisplayName -and -not $_.SystemComponent -and -not $_.ReleaseType } |
-      Select-Object DisplayName, DisplayVersion, Publisher, InstallDate, InstallLocation, UninstallString, QuietUninstallString, EstimatedSize, PSChildName)
-    if ($items.Count -eq 0) {
-      [System.IO.File]::WriteAllText($outFile, '[]', (New-Object System.Text.UTF8Encoding $false))
-      return
-    }
-    $json = $items | ConvertTo-Json -Compress -Depth 3
-    [System.IO.File]::WriteAllText($outFile, [string]$json, (New-Object System.Text.UTF8Encoding $false))
-  `
-  try {
-    await execFileAsync(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-      { windowsHide: true, maxBuffer: 20 * 1024 * 1024, encoding: 'buffer', signal: abortAwareSignal() },
-    )
-    const trimmed = (await fs.readFile(tmp, 'utf8')).replace(/^\uFEFF/, '').trim()
-    if (!trimmed) return []
-    const parsed = JSON.parse(trimmed) as UninstallRow | UninstallRow[]
-    return Array.isArray(parsed) ? parsed : [parsed]
-  } catch (error) {
-    if (error instanceof Error && (error.name === 'OpsAbortError' || error.name === 'AbortError')) throw error
-    return []
-  } finally {
-    await fs.unlink(tmp).catch(() => undefined)
+function tokenizeArgs(rest: string): string[] {
+  const args: string[] = []
+  const re = /"([^"]*)"|(\S+)/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(rest))) {
+    args.push(match[1] ?? match[2] ?? '')
   }
+  return args.filter(Boolean)
+}
+
+/** 解析卸载字符串为可执行文件和参数，避免再经 cmd.exe 转发。 */
+export function parseUninstallString(raw: string): { file: string; args: string[] } | null {
+  const input = raw.trim()
+  if (!input) return null
+
+  let file = ''
+  let rest = ''
+  if (input.startsWith('"')) {
+    const end = input.indexOf('"', 1)
+    if (end <= 1) return null
+    file = input.slice(1, end)
+    rest = input.slice(end + 1).trim()
+  } else {
+    const exe = input.match(/^(.+?\.(?:exe|bat|cmd|msi|com))(?:\s+(.*))?$/i)
+    if (exe) {
+      file = exe[1]
+      rest = (exe[2] || '').trim()
+    } else {
+      const space = input.indexOf(' ')
+      file = space < 0 ? input : input.slice(0, space)
+      rest = space < 0 ? '' : input.slice(space + 1).trim()
+    }
+  }
+
+  file = file.replace(/^"+|"+$/g, '').trim()
+  if (!file) return null
+
+  const base = path.basename(file)
+  if (/^msiexec(\.exe)?$/i.test(base)) {
+    file = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'msiexec.exe')
+  }
+
+  if (BLOCKED_UNINSTALL_HOSTS.test(base)) {
+    const nested = rest.match(/"([^"]+\.(?:exe|msi))"/i) || rest.match(/([A-Za-z]:\\[^"]+\.(?:exe|msi))/i)
+    if (!nested?.[1]) return null
+    return parseUninstallString(`"${nested[1]}" ${rest.slice((nested.index || 0) + nested[0].length)}`.trim())
+  }
+
+  return { file, args: tokenizeArgs(rest) }
 }
 
 /** 列出全部已安装软件（不过滤闲置天数） */
 export async function scanAllSoftware(): Promise<SoftwareItem[]> {
-  const hives = [
-    'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-    'HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
-  ]
-
-  const rows = (await Promise.all(hives.map(queryUninstallHive))).flat()
+  const rows = await queryUninstallEntries()
   const seen = new Set<string>()
   const apps: SoftwareItem[] = []
 
@@ -129,13 +122,13 @@ export async function scanAllSoftware(): Promise<SoftwareItem[]> {
     const estimatedSizeBytes = Number.isFinite(estimatedKb) ? estimatedKb * 1024 : 0
 
     apps.push({
-      id: `app:${row.PSChildName || name}`,
+      id: `app:${row.keyName || name}`,
       name,
       publisher: publisher || '未知',
       version: version || '-',
       installDate: installDate ? installDate.toISOString().slice(0, 10) : '-',
       installLocation: location,
-      uninstallString: row.UninstallString || row.QuietUninstallString || '',
+      uninstallString: cleanRegistryText(row.UninstallString || row.QuietUninstallString || ''),
       estimatedSizeBytes,
       lastUsedAt: lastUsed ? lastUsed.toISOString() : null,
       daysIdle: idle,
@@ -241,12 +234,16 @@ export async function uninstallSoftware(item: SoftwareItem): Promise<{ ok: boole
     return { ok: false, error: '未找到卸载命令，请在系统设置中手动卸载。' }
   }
 
+  const parsed = parseUninstallString(item.uninstallString)
+  if (!parsed) {
+    return { ok: false, error: '未能解析卸载命令，请在系统设置中手动卸载。' }
+  }
+
   try {
-    const command = item.uninstallString.replace(/^"+|"+$/g, '')
     throwIfStopped()
-    await execFileAsync('cmd.exe', ['/d', '/c', command], {
-      windowsHide: true,
-      timeout: 120_000,
+    await execFileAsync(parsed.file, parsed.args, {
+      windowsHide: false,
+      timeout: 10 * 60_000,
       signal: abortAwareSignal(),
     })
     return { ok: true }
